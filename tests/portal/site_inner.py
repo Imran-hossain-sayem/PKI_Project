@@ -16,7 +16,7 @@ sys.path.insert(0, "/tests/portal")
 from portal_inner import Browser, login, register, say  # noqa: E402
 
 D = "/tmp/p9c"
-PUBLIC = ["/", "/about", "/branches", "/verify", "/trust", "/project", "/evidence", "/login", "/register"]
+PUBLIC = ["/", "/about", "/branches", "/trust", "/evidence", "/login", "/register"]
 
 
 def state() -> dict:
@@ -46,19 +46,23 @@ def public() -> None:
     res = {p: b.get(p) for p in PUBLIC}
     bad = {p: r[0] for p, r in res.items() if r[0] != 200}
     say(not bad, f"S-01 all {len(PUBLIC)} public pages answer over HTTPS (HTTP 200){'' if not bad else ': ' + str(bad)}")
+    c, h, _ = b.get("/verify")
+    pc = b.req("POST", "/verify", form={"x": "1"}, headers={"Accept": "application/json"})[0]
+    say(c == 303 and h.get("location") == "/login?next=/verify" and pc == 401,
+        f"S-01b checking a report needs a signed-in account (D-40): GET /verify -> {c} {h.get('location')}; "
+        f"anonymous POST -> {pc}")
     bar = all(b"SECURITY STATUS" in r[2] and b"Root CA: Offline" in r[2] for r in res.values())
     leak = [p for p, r in res.items() if re.search(rb"ACTION NEEDED|ELEVATED|Security threat status|Threat level", r[2])]
     say(bar and not leak, "S-02 every page shows the security status bar (root CA offline, issuing CA, TLS, mTLS); "
                           f"the live threat level is NOT public{'' if not leak else ': leaked on ' + str(leak)}")
     a = res["/about"][2]
     say(a.count(b"<svg") >= 2 and b"BR-01" in res["/branches"][2], "S-03 About shows the signing and network diagrams; Branches explains BR-01/BR-02 mTLS")
-    c, _, t = b.get("/project/threats")
-    side = len(re.findall(rb'<div class="rsn"><span>\d\d</span>', t))
-    say(c == 200 and b"T-28" in t and side == 16 and not re.search(rb'href="[^"]*\.md', t),
-        f"S-04 project report: threat model rendered live from docs/ (T-28 present), sidebar with {side} sections, links rewritten")
-    codes = [b.get(p)[0] for p in ("/project/nope", "/project/..%2f..%2fetc%2fpasswd", "/project/%2e%2e")]
-    say(all(x in (400, 404) for x in codes), f"S-05 unknown or path-trick document names are refused (404 by the app, "
-                                             f"400 when nginx already rejects the encoded path): {codes}")
+    gone = {p: b.get(p)[0] for p in ("/project", "/project/threats", "/project/outline")}
+    say(all(x == 404 for x in gone.values()) and not any(b'href="/project' in r[2] for r in res.values()),
+        f"S-04 the project report is no longer on the website (D-42): {gone}; no page links to it")
+    codes = [b.get(p)[0] for p in ("/project/..%2f..%2fetc%2fpasswd", "/docs/threat-model.md", "/data/docs/threat-model.md")]
+    say(all(x in (400, 404) for x in codes), f"S-05 the documents cannot be reached by a path trick either "
+                                             f"(404 by the app, 400 when nginx already rejects the encoded path): {codes}")
     _, _, e = b.get("/evidence")
     c2, _, e33 = b.get("/evidence/E-33")
     codes = [b.get(p)[0] for p in ("/evidence/E-999", "/evidence/..%2fREADME.md", "/screenshots/..%2f..%2fdocs%2fbuild-log.md")]

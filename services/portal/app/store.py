@@ -172,6 +172,11 @@ def create_user(c: sqlite3.Connection, email: str, full_name: str, phone: str, r
         return None
 
 
+def set_branch(c: sqlite3.Connection, uid: int, branch: str) -> None:
+    """A patient's home branch (BR-nn). For branch staff the branch is set by an administrator, never here."""
+    c.execute("UPDATE users SET branch=? WHERE id=? AND role='patient'", (branch, uid))
+
+
 def reports_of(c: sqlite3.Connection, uid: int) -> list[str]:
     return [r["report_id"] for r in c.execute(
         "SELECT report_id FROM report_access WHERE user_id=? ORDER BY report_id", (uid,))]
@@ -188,7 +193,7 @@ def grant(c: sqlite3.Connection, rid: str, uid: int, by: str) -> bool:
 
 def holders(c: sqlite3.Connection, rid: str) -> list:
     """Every account that can open a report (patients it was released to, doctors it was shared with)."""
-    return c.execute("SELECT u.id, u.full_name, u.email, u.role, a.granted_by, a.granted_at FROM report_access a "
+    return c.execute("SELECT u.id, u.full_name, u.email, u.role, u.branch, a.granted_by, a.granted_at FROM report_access a "
                      "JOIN users u ON u.id = a.user_id WHERE a.report_id=? ORDER BY u.role DESC, u.full_name", (rid,)).fetchall()
 
 

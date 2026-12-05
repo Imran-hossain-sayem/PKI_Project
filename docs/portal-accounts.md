@@ -13,7 +13,7 @@ patient now sees **only the reports released to their own account**. The PKI sta
 | HTTPS (TLS 1.3, lab CA) | every page, cookies are `Secure` and `__Host-` (sent only over HTTPS to this exact host) |
 | Signed reports (R8) | patient dashboard: "Signed by pathologist", download |
 | Signature verification and revocation check | "Verify" button per report (runs the same checker as `/verify`: signature, timestamp, CRL) |
-| Public check for doctors and employers | `/verify` stays open without an account: whoever holds the PDF can check it |
+| Report check (`/verify`) | Since D-40 (team decision 2026-12-05) only for signed-in accounts, with the form token; each check is in the audit log (`report.check`). Before D-40 it was public (D-24) |
 | Audit | every sign-in, refusal, download and admin change in a hash-chained log |
 | mTLS | branch uploads unchanged; branch staff sign-in on top of the device certificate follows in 9b |
 
@@ -21,7 +21,7 @@ patient now sees **only the reports released to their own account**. The PKI sta
 
 | Role | How the account is made | Sees (9a) |
 |---|---|---|
-| Patient | self-registration at `/register` | own released reports, verify, own account details, previous sign-in |
+| Patient | self-registration at `/register` (chooses a home branch, D-43) | own released reports, verify, own account details, previous sign-in, home branch (can change it) |
 | Doctor | administrator, CLI | `/doctor`: reports shared with them (by the patient or the lab), download, verify (9b) |
 | Diagnostic staff | administrator, CLI | `/staff`: release desk: signed vs awaiting signature, release to patient/doctor, remove access; no download, no signing (9b) |
 | Branch staff | administrator, CLI with `--branch BR-nn` | `/branch` only on a branch PC (`upload.dhrubotara.test`): device certificate + password, own branch's uploads, PC certificate, CRL (9b) |
@@ -53,6 +53,7 @@ docker compose exec portal-app python -m app.admin create-user --role doctor --e
         # asks for the new password twice; type it yourself (it is never shown or logged)
 docker compose exec portal-app python -m app.admin grant-report R-0002 --email <patient e-mail>
 docker compose exec portal-app python -m app.admin list-users
+docker compose exec portal-app python -m app.admin set-branch --email <patient e-mail> --branch BR-01   # patients only (D-43)
 docker compose exec portal-app python -m app.admin unlock --email <e-mail>
 docker compose exec portal-app python -m app.admin verify-audit
 ```

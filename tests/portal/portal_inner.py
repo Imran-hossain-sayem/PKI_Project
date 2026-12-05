@@ -104,7 +104,7 @@ def setup() -> None:
 
 def register(b: Browser, email: str, pw: str, extra: dict | None = None, confirm: str | None = None):
     form = {"full_name": "Synthetic Test Patient", "email": email, "phone": "+880 1711 000000",
-            "password": pw, "confirm": pw if confirm is None else confirm, "synthetic": "yes", **(extra or {})}
+            "password": pw, "confirm": pw if confirm is None else confirm, "synthetic": "yes", "branch": "BR-01", **(extra or {})}
     return b.post("/register", form)
 
 
@@ -126,6 +126,8 @@ def stage1() -> None:
     say(st == 400 and b"do not match" in body, f"P-03c mismatched confirmation refused (HTTP {st})")
     st, _, body = register(anon, s["a_email"], s["a_pw"], extra={"synthetic": ""})
     say(st == 400 and b"real data" in body, f"P-03d registration without the synthetic-data confirmation refused (HTTP {st})")
+    st, _, body = register(anon, s["a_email"], s["a_pw"], extra={"branch": "BR-99"})
+    say(st == 400 and b"Choose your branch" in body, f"P-03e registration with an unknown branch refused (HTTP {st})")
 
     st1, h1, _ = register(anon, s["a_email"], s["a_pw"], extra={"role": "security_admin"})  # role injection attempt
     st2, h2, _ = register(Browser(), s["b_email"], s["b_pw"])
@@ -154,6 +156,16 @@ def stage1() -> None:
     st, _, body = a.get("/patient")
     say(st == 200 and b"No reports have been released" in body,
         "P-07a A's dashboard shows no reports before the lab releases one")
+    shows01 = b'class="mybranch">BR-01 ' in body
+    c1 = a.post("/patient/branch", {"branch": "BR-02"}, page="/patient")[0]
+    _, _, body2 = a.get("/patient")
+    c2 = a.post("/patient/branch", {"branch": "BR-09"}, page="/patient")[0]
+    c3 = a.req("POST", "/patient/branch", form={"branch": "BR-03", "csrf": "0" * 40})[0]
+    _, _, body3 = a.get("/patient")
+    say(shows01 and c1 == 303 and b'class="mybranch">BR-02 ' in body2 and c2 == 400 and c3 == 403
+        and b'class="mybranch">BR-02 ' in body3,
+        f"P-07e A's branch chosen at sign-up (BR-01 Mirpur) is on the dashboard; A changes it to BR-02 ({c1}); "
+        f"an unknown branch ({c2}) and a request without the form token ({c3}) are refused")
     codes = {p: a.get(p)[0] for p in ("/doctor", "/staff", "/branch", "/admin")}
     say(all(c == 403 for c in codes.values()), f"P-09 patient A cannot open other roles' portals: {codes}")
 

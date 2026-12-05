@@ -54,10 +54,10 @@ done
 grep -qx root-ca <<<"$running" && fail "ISO-01 root-ca is running (must be OFF)" || pass "ISO-01 root-ca is not running (offline)"
 
 # ISO-02 -------------------------------------------------------------
-# The only allowed exceptions are the D-11 (b) viewer relay (profile "browser") and the read-only dashboard relay
-# (profile "dashboard"), each on loopback only.
+# The only allowed exceptions are the D-11 (b) viewer relay (profile "browser"), the read-only dashboard relay
+# (profile "dashboard") and the D-39 website relay (profile "chrome", TLS pass-through to nginx), each on loopback only.
 published="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}" --format '{{.Names}} {{.Ports}}' | grep -- '->' || true)"
-relay_ok='^(dhrubotara-lab-viewer-relay-1 127\.0\.0\.1:6080->6080/tcp|dhrubotara-lab-dashboard-relay-1 127\.0\.0\.1:6081->6081/tcp)$'
+relay_ok='^(dhrubotara-lab-viewer-relay-1 127\.0\.0\.1:6080->6080/tcp|dhrubotara-lab-dashboard-relay-1 127\.0\.0\.1:6081->6081/tcp|dhrubotara-lab-site-relay-1 127\.0\.0\.1:80->8080/tcp, 127\.0\.0\.1:443->8443/tcp)$'
 others="$(grep -Ev "$relay_ok" <<<"$published" || true)"
 if [ -z "$published" ]; then pass "ISO-02 no host ports published"
 elif [ -z "$others" ]; then pass "ISO-02 only the loopback relays are published: $(paste -sd ' ' <<<"$published")"

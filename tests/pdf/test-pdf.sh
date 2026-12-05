@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # =====================================================================
 # Phase 6: signed PDF reports on the LIVE lab (R8; R7 for revoked signers and stale status).
-# A "doctor" is the tester container on the WAN: it downloads a report from the portal over HTTPS and checks
-# it at https://doctor.dhrubotara.test/verify (JSON answer for the test; the page shows the same verdict).
+# A "doctor" is the tester container on the WAN: it gets a signed report and checks it at the portal's /verify page
+# (JSON answer for the test; the page shows the same verdict). Since D-40 /verify needs an account: the script makes a
+# throwaway doctor account (random password created in the tester, piped, never printed) and deletes it at the end.
 #
 #   bash tests/pdf/test-pdf.sh before    after R-0001 (PATH-01), R-0002 (PATH-02), R-0003 (PATH-03) are signed:
 #        PDF-01  TSA has a certificate, answers on ho-net only, granted tokens logged
@@ -40,7 +41,7 @@ D=/tester/pdf
 # verify <label> <file in tester> <verdict> <reason> [extra grep]
 verify() {
   local label="$1" f="$2" want_v="$3" want_r="$4" extra="${5:-}" out v r
-  out="$(on tester "curl -s --max-time 30 --cacert $TT -H 'Accept: application/json' -F file=@$f https://doctor.dhrubotara.test/verify")"
+  out="$(on tester "python3 /tests/pdf/verify_inner.py check $f")"
   v="$(jf "$out" verdict)"; r="$(jf "$out" reason)"
   if [ "$v" = "$want_v" ] && [ "$r" = "$want_r" ] && { [ -z "$extra" ] || grep -q "$extra" <<<"$out"; }; then
     pass "$label: $v / $r / \"$(jf "$out" headline)\"$( [ -n "$(jf "$out" signer_note)" ] && echo " note: $(jf "$out" signer_note)")"
@@ -55,6 +56,13 @@ echo "PDF report tests  stage=$stage  run=$TS (UTC)"
 echo "issuing CRL: $(on issuing-ca 'openssl crl -in /ca/public/crl/issuing-ca.crl.pem -noout -crlnumber -nextupdate' | tr '\n' ' ')"
 echo "------------------------------------------------------------"
 for r in R-0001 R-0002 R-0003; do download "$r" || { echo "SETUP ERROR: $r is not signed/downloadable yet"; exit 2; }; done
+VEMAIL="$(on tester 'python3 /tests/pdf/verify_inner.py setup' | sed -n 's/^EMAIL //p')"
+[ -n "$VEMAIL" ] || { echo "SETUP ERROR: verifier account"; exit 2; }
+vcleanup() { docker compose exec -T portal-app python -m app.admin delete-user --email "$VEMAIL" >/dev/null 2>&1
+             docker compose exec -T tester rm -rf /tmp/pdfv >/dev/null 2>&1; }
+trap vcleanup EXIT
+docker compose exec -T tester sh -c 'cat /tmp/pdfv/pw; echo' | docker compose exec -T portal-app python -m app.admin \
+  create-user --role doctor --email "$VEMAIL" --name "Synthetic Verifier" --password-stdin 2>&1 | tr -d '\r' | sed 's/^/      /'
 
 case "$stage" in
 before)

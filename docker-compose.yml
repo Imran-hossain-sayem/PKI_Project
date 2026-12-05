@@ -165,7 +165,7 @@ services:
       - approvals:/data/approvals:ro     # approval requests + approver PUBLIC keys
       - reports:/data/reports:ro         # signed report names
       - ./evidence:/data/evidence:ro     # test logs, evidence index, screenshots
-      - ./docs:/data/docs:ro             # project report documents
+      - ./docs:/data/docs:ro             # test plan + traceability (Evidence page, admin console)
       - pki-public:/srv/pki-public:ro    # root/issuing certs + CRLs for the /verify page
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/healthz"]
@@ -458,6 +458,31 @@ services:
       - "127.0.0.1:6081:6081"     # loopback only: not reachable from other computers
     depends_on: [lab-dashboard]
     command: ["socat", "TCP-LISTEN:6081,fork,reuseaddr", "TCP:lab-dashboard:8080"]
+
+  # D-39, profile "chrome": open the website in the host's own browser at https://portal.dhrubotara.test.
+  # A plain TCP pass-through on loopback: TLS still runs end to end between the host browser and nginx (the relay
+  # holds no certificate and cannot read the traffic). The host needs a hosts-file line and the PUBLIC lab root
+  # certificate in its trust store (docs/host-browser.md). Not reachable from other computers.
+  site-relay:
+    <<: *hardening
+    image: dhrubotara-lab/viewer-relay:local
+    build:
+      context: ./services/doctor-browser
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache socat
+        USER 65534:65534
+    profiles: ["chrome"]
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 32m
+    networks: [wan-net, viewer-net]
+    ports:
+      - "127.0.0.1:443:8443"      # loopback only: HTTPS to the portal (TLS end to end)
+      - "127.0.0.1:80:8080"       # loopback only: http://ca.dhrubotara.test CRL + CA certificates, so the host
+                                  # browser's revocation check works (all other HTTP names answer 301 to HTTPS)
+    depends_on: [nginx]
+    command: ["sh", "-c", "socat TCP-LISTEN:8080,fork,reuseaddr TCP:nginx:80 & exec socat TCP-LISTEN:8443,fork,reuseaddr TCP:nginx:443"]
 
   # ------------------------------------------------------------------
   # Phase 7 (R13, D-09, D-26): one approver "PC" per role. No network at all; each holds ONLY its own key.

@@ -8,6 +8,7 @@
   grant-report R-0001 --email E      release a signed report to a patient account
   revoke-report R-0001 --email E     take the access away again
   list-users                         e-mail, role, state (no password hashes)
+  set-branch --email E --branch BR-nn   a patient's home branch (D-43)
   unlock --email E | disable --email E | enable --email E | delete-user --email E
   verify-audit                       check the hash chain of the security audit log
 Every change is written to the security audit log with actor "cli".
@@ -45,6 +46,9 @@ def main(argv=None) -> int:
         q.add_argument("report")
         q.add_argument("--email", required=True)
     sp.add_parser("list-users")
+    q = sp.add_parser("set-branch")
+    q.add_argument("--email", required=True)
+    q.add_argument("--branch", required=True, choices=["BR-01", "BR-02", "BR-03"])
     for name in ("unlock", "disable", "enable", "delete-user"):
         sp.add_parser(name).add_argument("--email", required=True)
     sp.add_parser("verify-audit")
@@ -57,7 +61,7 @@ def main(argv=None) -> int:
         if not sec.EMAIL_RE.match(email):
             sys.exit("ERROR: not a valid e-mail address")
         if a.password_stdin:
-            pw = sys.stdin.readline().rstrip("\n")
+            pw = sys.stdin.readline().rstrip("\r\n")  # \r too: Windows PowerShell pipes end lines with CRLF
         else:
             pw = getpass.getpass(f"New password for {email}: ")
             if getpass.getpass("Repeat it: ") != pw:
@@ -93,6 +97,13 @@ def main(argv=None) -> int:
         for u in c.execute("SELECT * FROM users ORDER BY id"):
             state = "disabled" if u["disabled"] else ("locked" if u["locked_until"] > t else "active")
             print(f"{u['id']:>4}  {u['email']:<40} {u['role']:<15} {(u['branch'] or ''):<6} {state:<8} created by {u['created_by']}")
+    elif a.cmd == "set-branch":
+        u = need_user(c, a.email)
+        if u["role"] != "patient":
+            sys.exit("ERROR: set-branch is for patient accounts; a branch staff member's branch is fixed at creation")
+        store.set_branch(c, u["id"], a.branch)
+        audit("admin.patient.branch", actor="cli", user_id=u["id"], branch=a.branch)
+        print(f"{u['email']}: home branch {a.branch}")
     elif a.cmd in ("unlock", "disable", "enable"):
         u = need_user(c, a.email)
         sql = {"unlock": "UPDATE users SET failed=0, locked_until=0 WHERE id=?",

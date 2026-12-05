@@ -4,5 +4,7 @@
 add_header Strict-Transport-Security "max-age=31536000" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header X-Frame-Options "DENY" always;
-add_header Referrer-Policy "no-referrer" always;
+# same-origin, not no-referrer: under no-referrer browsers send "Origin: null" on form POSTs, which the
+# portal's Origin check (CSRF defence) rightly refuses. same-origin still sends nothing to other sites.
+add_header Referrer-Policy "same-origin" always;
 add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'" always;

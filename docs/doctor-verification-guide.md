@@ -5,11 +5,12 @@
 Every genuine Dhrubotara report is **digitally signed** by the pathologist who approved it. The signature breaks if
 anyone changes even one number after signing. A scanned signature image proves nothing; this check does.
 
-## Check a report in 3 steps
+## Check a report in 4 steps
 
 1. Open **https://doctor.dhrubotara.test/verify** in your web browser.
-2. Press **Browse…** (in some browsers: **Choose file**) and pick the PDF report you received (by e-mail, WhatsApp, download or from the patient).
-3. Press **Check report**. Read the coloured box.
+2. Sign in with the account the lab gave you (patients: your own patient account). The page comes back by itself.
+3. Press **Browse…** (in some browsers: **Choose file**) and pick the PDF report you received (by e-mail, WhatsApp, download or from the patient).
+4. Press **Check report**. Read the coloured box.
 
 ## What the answer means
 

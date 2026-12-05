@@ -39,7 +39,7 @@ All suites give forward secrecy (ECDHE) and authenticated encryption (AEAD). CBC
 - `Strict-Transport-Security: max-age=31536000` (one year) on every HTTPS response.
   - **No `includeSubDomains`:** `ca.dhrubotara.test` must stay reachable over plain HTTP for CRL and certificate downloads. CRLs and certificates are signed, so they need no TLS. Fetching them over HTTPS would create a loop, because checking that server's certificate would itself need the CRL.
   - **No `preload`:** lab names are never public.
-- Also sent: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'`.
+- Also sent: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` (not `no-referrer`, which makes browsers send `Origin: null` on form posts and breaks the portal's Origin check, B-33), and `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'`.
 
 ## 6. Sessions and logging
 - Session cache 1 MB, timeout 1 h. Session tickets are off, so ticket keys can't weaken forward secrecy.
