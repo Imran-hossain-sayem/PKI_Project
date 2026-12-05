@@ -23,15 +23,17 @@ from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app import reportcheck, security as sec, store
+from app import reportcheck, security as sec, site, soc, store
 from app.store import ROLES, audit
-from app.ui import CSS, esc, field, messages, page
+from app.ui import CSS, console, esc, field, messages, page
 
 REPORTS = os.environ.get("REPORTS_DIR", "/reports")
 LOG = "/var/log/dhrubotara/verify-events.jsonl"
 ID_RE = re.compile(r"^R-[0-9]{4}$")
 NEXT_RE = re.compile(r"^/[A-Za-z0-9/_.\-]*$")
 NO_STORE = {"Cache-Control": "no-store"}
+BRANCH_HOST = "upload.dhrubotara.test"
+UPLOAD_LOG = "/var/log/dhrubotara/upload-events.jsonl"
 
 app = FastAPI(title="Dhrubotara portal (lab)", docs_url=None, redoc_url=None, openapi_url=None)
 store.init()
@@ -56,13 +58,27 @@ class Ctx:
         self.user = None
         self.session_hash = ""
         self.new_anon = ""
+        # Branch PC (Phase 9b): nginx routes /login /logout /branch of upload.dhrubotara.test here ONLY after the
+        # PC's device certificate verified (mTLS); it sets these headers there and clears them on every other host.
+        self.host = request.headers.get("host", "").split(":")[0]
+        self.branch_pc = self.host == BRANCH_HOST and request.headers.get("x-portal-via") == "branch-mtls"
+        self.device_cn = self.device_serial = ""
+        if self.branch_pc and request.headers.get("x-client-verify") == "SUCCESS":
+            m = re.search(r"(?:^|,)CN=([^,]+)", request.headers.get("x-client-dn", ""))
+            self.device_cn = m.group(1) if m else ""
+            self.device_serial = request.headers.get("x-client-serial", "")
         tok = request.cookies.get(sec.SESSION_COOKIE, "")
         if tok and len(tok) < 100:
             th = sec.token_hash(tok)
-            row = self.db.execute("SELECT s.created_at, s.last_seen, u.* FROM sessions s JOIN users u ON u.id = s.user_id "
-                                  "WHERE s.token_hash=?", (th,)).fetchone()
+            row = self.db.execute("SELECT s.created_at, s.last_seen, s.bound, u.* FROM sessions s "
+                                  "JOIN users u ON u.id = s.user_id WHERE s.token_hash=?", (th,)).fetchone()
             t = store.now()
-            if row and not row["disabled"] and t - row["last_seen"] <= sec.IDLE_SEC and t - row["created_at"] <= sec.ABSOLUTE_SEC:
+            fresh = row and not row["disabled"] and t - row["last_seen"] <= sec.IDLE_SEC and t - row["created_at"] <= sec.ABSOLUTE_SEC
+            if fresh and (row["bound"] or "") != self.device_serial:
+                # a branch session works only with the device certificate it was opened with (and vice versa)
+                audit("auth.session.device_mismatch", user_id=row["id"], ip=self.ip,
+                      device=self.device_cn or "none")
+            elif fresh:
                 self.user, self.session_hash = row, th
                 if t - row["last_seen"] > 30:
                     self.db.execute("UPDATE sessions SET last_seen=? WHERE token_hash=?", (t, th))
@@ -88,9 +104,12 @@ class Ctx:
             return False
         return sec.csrf_ok(self.key, self.binding, str(form.get("csrf", "")))
 
-    def html(self, title: str, body: str, status: int = 200, active: str = "") -> HTMLResponse:
-        r = HTMLResponse(page(title, body, user=self.user, csrf=self.csrf, active=active), status_code=status,
-                         headers=NO_STORE)
+    def html(self, title: str, body: str, status: int = 200, active: str = "", side: str = "",
+             soc_css: bool = False) -> HTMLResponse:
+        if side and self.user is not None:  # signed-in pages: console with the role's own menu
+            body = console(self.user, side, body)
+        r = HTMLResponse(page(title, body, user=self.user, csrf=self.csrf, active=active, branch_pc=self.branch_pc,
+                              status=soc.status_bar(), soc_css=soc_css), status_code=status, headers=NO_STORE)
         return self.finish(r)
 
     def finish(self, r: Response) -> Response:
@@ -125,7 +144,7 @@ def guard(cx: Ctx, *roles: str) -> Response | None:
 
 @app.get("/healthz")
 def healthz() -> dict:
-    return {"service": "portal-app", "status": "ok", "phase": "9a"}
+    return {"service": "portal-app", "status": "ok", "phase": "9c"}
 
 
 @app.get("/static/portal.css")
@@ -333,15 +352,20 @@ GENERIC_FAIL = "E-mail or password is wrong, or the account is temporarily locke
 
 def login_body(cx: Ctx, errors: list[str] | None = None, email: str = "", nxt: str = "", info: str = "") -> str:
     return f"""<div class="authwrap"><div class="auth"><div class="logo">D</div>
-<h1>Sign In</h1><p class="sub">Patients, doctors and staff use the same sign-in page</p>
+<h1>Sign In</h1><p class="sub">{"Branch staff sign-in (device certificate verified)" if cx.branch_pc else "Patients, doctors and staff use the same sign-in page"}</p>
 {messages(errors, info=info)}
 <form method="post" action="/login"><input type="hidden" name="csrf" value="{esc(cx.csrf)}">
 <input type="hidden" name="next" value="{esc(nxt)}">
 {field("email", "Email Address", "email", value=email, placeholder="you@example.test", autocomplete="username", maxlength=120)}
 {field("password", "Password", "password", placeholder="Your password", autocomplete="current-password")}
 <button class="btn primary full" type="submit">Sign In</button></form>
-<p class="foot">New patient? <a href="/register">Create an account</a></p>
-<p class="foot">Forgot your password? Ask the lab front desk to reset it (lab: no e-mail is sent).</p></div></div>"""
+{BRANCH_FOOT if cx.branch_pc else PORTAL_FOOT}</div></div>"""
+
+
+PORTAL_FOOT = ('<p class="foot">New patient? <a href="/register">Create an account</a></p>'
+               '<p class="foot">Forgot your password? Ask the lab front desk to reset it (lab: no e-mail is sent).</p>')
+BRANCH_FOOT = ('<p class="foot">Branch PC: this computer has already proved itself with its device certificate. '
+               'Sign in with your own branch staff account.</p>')
 
 
 @app.get("/login")
@@ -371,13 +395,33 @@ async def login(request: Request):
     t = store.now()
     good = await run_in_threadpool(sec.check_password, str(form.get("password", ""))[:256], u["pw_hash"] if u else None)
     if u and good and not u["disabled"] and u["locked_until"] <= t:
+        # Branch staff: two factors = this branch PC's device certificate (checked by nginx, mTLS) + the password.
+        # Everyone else signs in on the portal, never on a branch PC.
+        refusal = ""
+        if u["role"] == "branch_staff" and not cx.branch_pc:
+            refusal = ("Branch staff sign in on a branch PC at https://upload.dhrubotara.test/login: the PC proves "
+                       "itself with its device certificate first.")
+            reason = "branch_staff_needs_device_certificate"
+        elif u["role"] == "branch_staff" and cx.device_cn != u["branch"]:
+            refusal = (f"This account belongs to another branch. Sign in from a PC of your own branch "
+                       f"(this PC is {cx.device_cn or 'unknown'}).")
+            reason = "device_certificate_of_other_branch"
+        elif u["role"] != "branch_staff" and cx.branch_pc:
+            refusal = "Only branch staff sign in on a branch PC. Use https://portal.dhrubotara.test/login."
+            reason = "role_not_allowed_on_branch_pc"
+        if refusal:
+            audit("auth.login.refused", reason=reason, user_id=u["id"], role=u["role"], device=cx.device_cn or "none",
+                  ip=cx.ip)
+            return cx.html("Sign in", login_body(cx, [refusal], email, nxt), status=403)
         tok = secrets.token_urlsafe(32)
         cx.db.execute("DELETE FROM sessions WHERE user_id=? AND (?-last_seen>? OR ?-created_at>?)",
                       (u["id"], t, sec.IDLE_SEC, t, sec.ABSOLUTE_SEC))
-        cx.db.execute("INSERT INTO sessions VALUES(?,?,?,?,?)", (sec.token_hash(tok), u["id"], t, t, cx.ip))
+        cx.db.execute("INSERT INTO sessions(token_hash, user_id, created_at, last_seen, ip, bound) VALUES(?,?,?,?,?,?)",
+                      (sec.token_hash(tok), u["id"], t, t, cx.ip, cx.device_serial or None))
         cx.db.execute("UPDATE users SET failed=0, locked_until=0, prev_login_at=last_login_at, prev_login_ip=last_login_ip,"
                       " last_login_at=?, last_login_ip=? WHERE id=?", (t, cx.ip, u["id"]))
-        audit("auth.login.ok", user_id=u["id"], role=u["role"], ip=cx.ip)
+        audit("auth.login.ok", user_id=u["id"], role=u["role"], ip=cx.ip,
+              **({"device": cx.device_cn, "device_serial": cx.device_serial} if cx.branch_pc else {}))
         dest = nxt if NEXT_RE.match(nxt or "-") and not nxt.startswith("//") and nxt else ROLES[u["role"]][1]
         r = RedirectResponse(dest, status_code=303, headers=NO_STORE)
         r.set_cookie(sec.SESSION_COOKIE, tok, secure=True, httponly=True, samesite="strict", path="/")
@@ -419,49 +463,27 @@ async def logout(request: Request):
     return r
 
 
-# ---- patient dashboard ---------------------------------------------------------------------------------------
+# ---- reports: shared helpers ---------------------------------------------------------------------------------
 
 def signed_path(rid: str) -> str:
     return f"{REPORTS}/signed/{rid}.pdf"
 
 
-def when(ts: int | None) -> str:
+def when(ts: int | float | None) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%d %b %Y, %H:%M UTC") if ts else "never"
 
 
-@app.get("/patient")
-def patient(request: Request):
-    cx = Ctx(request)
-    if (g := guard(cx, "patient")) is not None:
-        return g
-    u = cx.user
-    rows = ""
-    for rid in store.reports_of(cx.db, u["id"]):
-        p = signed_path(rid)
-        if not os.path.isfile(p):
-            continue
-        issued = datetime.fromtimestamp(os.path.getmtime(p), timezone.utc).strftime("%d %b %Y")
-        rows += (f'<tr><td><b>{rid}</b></td><td>{issued}</td><td><span class="pill good">Signed by pathologist</span></td>'
-                 f'<td class="act"><a class="btn" href="/patient/reports/{rid}/verify">Verify</a> '
-                 f'<a class="btn primary" href="/reports/{rid}.pdf">Download PDF</a></td></tr>')
-    table = (f'<table class="t"><tr><th>Report</th><th>Released</th><th>Status</th><th></th></tr>{rows}</table>' if rows else
-             '<p class="empty">No reports have been released to your account yet. When your results are ready, the lab '
-             'links them to your account and they appear here.</p>')
-    prev = (f'{when(u["prev_login_at"])} from {esc(u["prev_login_ip"] or "?")}' if u["prev_login_at"] else
-            "this is your first sign-in")
-    body = f"""<div class="dhead"><div><div class="kicker">Patient dashboard</div><h1>Hello, {esc(u["full_name"])}</h1>
-<p>Your reports are signed by the pathologist who approved them. Only you can open them here.</p></div></div>
-<div class="dash"><div class="card"><h2>My reports</h2>{table}</div>
-<div><div class="card"><h3>My account</h3><table class="kv">
-<tr><th>E-mail</th><td>{esc(u["email"])}</td></tr><tr><th>Phone</th><td>{esc(u["phone"] or "not given")}</td></tr>
-<tr><th>Previous sign-in</th><td>{prev}</td></tr></table>
-<p class="hint">Not you? Sign out and tell the lab: every sign-in is recorded.</p></div><br>
-<div class="card"><h3>Sharing a report with your doctor?</h3><p>Send the PDF as it is. Your doctor can check it at
-<a href="/verify">Verify a report</a>; any change to the file makes the check fail.</p></div></div></div>"""
-    return cx.html("My reports", body, active="account")
+def day(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%d %b %Y")
 
 
-def owned_report(cx: Ctx, name: str) -> str | None:
+def hidden(cx: Ctx, **fields) -> str:
+    return f'<input type="hidden" name="csrf" value="{esc(cx.csrf)}">' + "".join(
+        f'<input type="hidden" name="{k}" value="{esc(str(v))}">' for k, v in fields.items())
+
+
+def accessible(cx: Ctx, name: str) -> str | None:
+    """The report id if the signed-in patient or doctor may open it; otherwise None (and an audit event)."""
     rid = name[:-4] if name.endswith(".pdf") else name
     if not ID_RE.match(rid) or not os.path.isfile(signed_path(rid)) or not store.has_access(cx.db, cx.user["id"], rid):
         audit("report.denied", user_id=cx.user["id"], role=cx.user["role"], report=rid if ID_RE.match(rid) else "?", ip=cx.ip)
@@ -470,71 +492,465 @@ def owned_report(cx: Ctx, name: str) -> str | None:
 
 
 def not_found(cx: Ctx) -> Response:
+    home = ROLES[cx.user["role"]][1]
     return cx.html("Not found", '<div class="card narrow"><h2>Report not found</h2><p>There is no report with this '
-                                'number on your account.</p><a class="btn primary" href="/patient">Back to my reports</a></div>',
+                                f'number on your account.</p><a class="btn primary" href="{home}">Back to my dashboard</a></div>',
                    status=404)
 
+
+def report_actions(rid: str) -> str:
+    return (f'<a class="btn sm" href="/reports/{rid}/verify">Verify</a> '
+            f'<a class="btn sm primary" href="/reports/{rid}.pdf">Download PDF</a>')
+
+
+# ---- patient dashboard ---------------------------------------------------------------------------------------
+
+@app.get("/patient")
+def patient(request: Request, msg: str = ""):
+    cx = Ctx(request)
+    if (g := guard(cx, "patient")) is not None:
+        return g
+    u = cx.user
+    docs = store.doctors(cx.db)
+    rows = ""
+    for rid in store.reports_of(cx.db, u["id"]):
+        p = signed_path(rid)
+        if not os.path.isfile(p):
+            continue
+        shared = [h for h in store.holders(cx.db, rid) if h["role"] == "doctor"]
+        chips = "".join(
+            f'<span class="chip">{esc(h["full_name"])}<form class="inline" method="post" action="/patient/reports/{rid}/unshare">'
+            f'{hidden(cx, doctor_id=h["id"])}<button class="btn link" type="submit" title="Stop sharing">stop</button></form></span>'
+            for h in shared) or '<span class="muted">not shared</span>'
+        options = "".join(f'<option value="{d["id"]}">{esc(d["full_name"])}</option>' for d in docs
+                          if d["id"] not in {h["id"] for h in shared})
+        share = (f'<form class="share" method="post" action="/patient/reports/{rid}/share">{hidden(cx)}'
+                 f'<select name="doctor_id" aria-label="Doctor">{options}</select>'
+                 f'<button class="btn sm" type="submit">Share with doctor</button></form>') if options else ""
+        rows += (f'<tr><td><b>{rid}</b><div class="muted">released {day(os.path.getmtime(p))}</div></td>'
+                 f'<td><span class="pill grey">Signed PDF</span><div class="muted">press Verify to check it</div></td>'
+                 f'<td><div class="chips">{chips}</div>{share}</td><td class="act">{report_actions(rid)}</td></tr>')
+    table = (f'<table class="t"><tr><th>Report</th><th>Status</th><th>Shared with</th><th></th></tr>{rows}</table>' if rows else
+             '<p class="empty">No reports have been released to your account yet. When your results are ready, the lab '
+             'links them to your account and they appear here.</p>')
+    prev = (f'{when(u["prev_login_at"])} from {esc(u["prev_login_ip"] or "?")}' if u["prev_login_at"] else
+            "this is your first sign-in")
+    note = {"shared": "Report shared. The doctor can now open it in the doctor portal.",
+            "unshared": "Sharing stopped. The doctor can no longer open this report."}.get(msg, "")
+    body = f"""<div class="dhead"><div><div class="kicker">Patient dashboard</div><h1>Hello, {esc(u["full_name"])}</h1>
+<p>Your reports are signed by the pathologist who approved them. Only you, and the doctors you choose, can open them.</p></div></div>
+{messages(ok=note)}
+<div class="dash"><div class="card"><h2>My reports</h2>{table}</div>
+<div><div class="card"><h3>My account</h3><table class="kv">
+<tr><th>E-mail</th><td>{esc(u["email"])}</td></tr><tr><th>Phone</th><td>{esc(u["phone"] or "not given")}</td></tr>
+<tr><th>Previous sign-in</th><td>{prev}</td></tr></table>
+<p class="hint">Not you? Sign out and tell the lab: every sign-in is recorded.</p></div><br>
+<div class="card"><h3>Sharing with your doctor</h3><p>Choose your doctor next to a report: they see it in their portal,
+and you can stop sharing at any time. You can also send the PDF itself; your doctor can check it at
+<a href="/verify">Verify a report</a>, and any change to the file makes the check fail.</p></div></div></div>"""
+    return cx.html("My reports", body, active="account", side="/patient")
+
+
+async def patient_share_change(request: Request, rid: str, share: bool):
+    form = await request.form()
+    cx = Ctx(request)
+    if (g := guard(cx, "patient")) is not None:
+        return g
+    if not cx.post_ok(form):
+        audit("csrf.rejected", path=request.url.path, user_id=cx.user["id"], ip=cx.ip)
+        return cx.html("Refused", '<div class="card narrow"><h2>Request refused</h2><p>The form expired or did not come '
+                                  'from this site. Go back and try again.</p></div>', status=403)
+    if accessible(cx, rid) is None:
+        return not_found(cx)
+    try:
+        doc = store.user_by_id(cx.db, int(str(form.get("doctor_id", ""))))
+    except ValueError:
+        doc = None
+    if doc is None or doc["role"] != "doctor" or doc["disabled"]:
+        return cx.html("Refused", '<div class="card narrow"><h2>Unknown doctor</h2><p>Choose a doctor from the list.</p>'
+                                  '<a class="btn primary" href="/patient">Back</a></div>', status=400)
+    if share:
+        store.grant(cx.db, rid, doc["id"], f"patient:{cx.user['id']}")
+        audit("report.share", user_id=cx.user["id"], report=rid, doctor_id=doc["id"], ip=cx.ip)
+    else:
+        store.ungrant(cx.db, rid, doc["id"])
+        audit("report.unshare", user_id=cx.user["id"], report=rid, doctor_id=doc["id"], ip=cx.ip)
+    return cx.redirect(f"/patient?msg={'shared' if share else 'unshared'}")
+
+
+@app.post("/patient/reports/{rid}/share")
+async def patient_share(rid: str, request: Request):
+    return await patient_share_change(request, rid, True)
+
+
+@app.post("/patient/reports/{rid}/unshare")
+async def patient_unshare(rid: str, request: Request):
+    return await patient_share_change(request, rid, False)
+
+
+# ---- report download and in-portal verification (patients and doctors with access) ------------------------------
 
 @app.get("/reports/{name}")
 def report(name: str, request: Request):
     cx = Ctx(request)
-    if (g := guard(cx, "patient")) is not None:
+    if (g := guard(cx, "patient", "doctor")) is not None:
         return g
-    rid = owned_report(cx, name)
+    rid = accessible(cx, name)
     if rid is None:  # same answer for "does not exist" and "not yours": report numbers cannot be probed
         return not_found(cx)
-    audit("report.download", user_id=cx.user["id"], report=rid, ip=cx.ip)
+    audit("report.download", user_id=cx.user["id"], role=cx.user["role"], report=rid, ip=cx.ip)
     cx.db.close()
     return FileResponse(signed_path(rid), media_type="application/pdf", filename=f"{rid}.pdf", headers=NO_STORE)
 
 
+@app.get("/reports/{rid}/verify")
 @app.get("/patient/reports/{rid}/verify")
-async def patient_verify(rid: str, request: Request):
+async def report_verify(rid: str, request: Request):
     cx = Ctx(request)
-    if (g := guard(cx, "patient")) is not None:
+    if (g := guard(cx, "patient", "doctor")) is not None:
         return g
-    if owned_report(cx, rid) is None:
+    if accessible(cx, rid) is None:
         return not_found(cx)
     with open(signed_path(rid), "rb") as f:
         data = f.read(reportcheck.MAX_PDF + 1)
     res = await run_in_threadpool(reportcheck.check, data)
-    audit("report.verify", user_id=cx.user["id"], report=rid, verdict=res["verdict"], reason=res.get("reason"), ip=cx.ip)
+    audit("report.verify", user_id=cx.user["id"], role=cx.user["role"], report=rid, verdict=res["verdict"],
+          reason=res.get("reason"), ip=cx.ip)
+    back = ROLES[cx.user["role"]][1]
     body = (f'<div class="narrow"><div class="kicker">Report {rid}</div><h1>Signature check</h1><div class="card">'
-            f'<p>The lab checked the copy stored for you: the pathologist\'s signature, the timestamp, and whether the '
+            f'<p>The lab checked the stored copy: the pathologist\'s signature, the timestamp, and whether the '
             f'signing certificate is on the revocation list.</p>{verdict_box(res)}'
-            f'<a class="btn primary" href="/reports/{rid}.pdf">Download PDF</a> <a class="btn" href="/patient">Back</a></div></div>')
-    return cx.html(f"Check {rid}", body, active="account")
+            f'<a class="btn primary" href="/reports/{rid}.pdf">Download PDF</a> <a class="btn" href="{back}">Back</a></div></div>')
+    return cx.html(f"Check {rid}", body, active="account", side=ROLES[cx.user["role"]][1])
 
 
-# ---- staff roles (tools arrive in Phase 9b / 9c) ------------------------------------------------------------------
+# ---- doctor portal ------------------------------------------------------------------------------------------------
 
-STAFF_PAGES = {
-    "/doctor": ("doctor", "Doctor portal", "Patients referred to you, their signed reports, and one-click verification "
-                "with revocation checking.", "9b"),
-    "/staff": ("lab_staff", "Diagnostic staff portal", "Release signed reports to patients and doctors, and follow each "
-               "report from sample to pathologist signature. Signing itself stays with the pathologist's own key.", "9b"),
-    "/branch": ("branch_staff", "Branch portal", "Sample uploads from a branch PC: the PC proves itself with its device "
-                "certificate (mutual TLS) and the staff member signs in as well.", "9b"),
-    "/admin": ("security_admin", "Security administration", "Certificate inventory, revocation and CRL status, approval "
-               "requests and the security audit log. Read-only: certificates are issued only through two-person "
-               "approval at the CA.", "9c"),
-}
+@app.get("/doctor")
+def doctor(request: Request):
+    cx = Ctx(request)
+    if (g := guard(cx, "doctor")) is not None:
+        return g
+    rows = ""
+    for rid in store.reports_of(cx.db, cx.user["id"]):
+        p = signed_path(rid)
+        if not os.path.isfile(p):
+            continue
+        hs = store.holders(cx.db, rid)
+        patients = ", ".join(esc(h["full_name"]) for h in hs if h["role"] == "patient") or "—"
+        mine = next((h for h in hs if h["id"] == cx.user["id"]), None)
+        by = "the patient" if mine and str(mine["granted_by"]).startswith("patient:") else "the lab"
+        rows += (f'<tr><td><b>{rid}</b><div class="muted">signed {day(os.path.getmtime(p))}</div></td><td>{patients}</td>'
+                 f'<td>{by}<div class="muted">{when(mine["granted_at"]) if mine else ""}</div></td>'
+                 f'<td class="act">{report_actions(rid)}</td></tr>')
+    table = (f'<table class="t"><tr><th>Report</th><th>Patient</th><th>Shared by</th><th></th></tr>{rows}</table>' if rows else
+             '<p class="empty">No reports have been shared with you yet. A patient shares a report from their dashboard, '
+             'or the lab releases it to you.</p>')
+    body = f"""<div class="dhead"><div><div class="kicker">Doctor</div><h1>Doctor portal</h1>
+<p>Signed in as {esc(cx.user["full_name"])}. You see only the reports your patients or the lab shared with you.</p></div></div>
+<div class="dash"><div class="card"><h2>Reports shared with me</h2>{table}</div>
+<div><div class="card"><h3>Got a report by e-mail or chat?</h3><p>Check any Dhrubotara PDF: GENUINE, DO NOT TRUST or
+CANNOT CONFIRM NOW. The check reads the pathologist's signature, the timestamp and the revocation list.</p>
+<a class="btn primary" href="/verify">Check a report</a></div><br>
+<div class="card"><h3>What "Verify" checks</h3><ul class="steps"><li>signature by a Dhrubotara pathologist certificate</li>
+<li>file not changed after signing</li><li>trusted timestamp from the lab TSA</li><li>signer certificate not revoked (CRL)</li></ul></div></div></div>"""
+    return cx.html("Doctor portal", body, active="account", side="/doctor")
 
 
-def staff_page(path: str):
-    role, title, what, phase = STAFF_PAGES[path]
+# ---- diagnostic staff portal -------------------------------------------------------------------------------------
 
-    def handler(request: Request):
+def report_ids() -> list[str]:
+    ids = set()
+    for sub in ("signed", "unsigned"):
+        try:
+            ids |= {n[:-4] for n in os.listdir(f"{REPORTS}/{sub}") if n.endswith(".pdf") and ID_RE.match(n[:-4])}
+        except OSError:
+            pass
+    return sorted(ids)
+
+
+STAFF_MSG = {"released": ("ok", "Report released."), "removed": ("ok", "Access removed."),
+             "noaccount": ("err", "No patient or doctor account has that e-mail address."),
+             "unsigned": ("err", "Only signed reports can be released. The pathologist must sign it first."),
+             "already": ("info", "That account can already open this report.")}
+
+
+@app.get("/staff")
+def staff(request: Request, msg: str = ""):
+    cx = Ctx(request)
+    if (g := guard(cx, "lab_staff")) is not None:
+        return g
+    rows, n_signed, n_wait = "", 0, 0
+    for rid in report_ids():
+        signed = os.path.isfile(signed_path(rid))
+        n_signed += signed
+        n_wait += not signed
+        if signed:
+            status = f'<span class="pill good">Signed</span><div class="muted">{when(os.path.getmtime(signed_path(rid)))}</div>'
+            hs = store.holders(cx.db, rid)
+            chips = "".join(
+                f'<span class="chip">{esc(h["full_name"])} · {esc(ROLES[h["role"]][0].lower())}'
+                f'<form class="inline" method="post" action="/staff/revoke">{hidden(cx, report=rid, user_id=h["id"])}'
+                f'<button class="btn link" type="submit" title="Remove access">remove</button></form></span>' for h in hs
+            ) or '<span class="muted">not released</span>'
+            release = (f'<form class="share" method="post" action="/staff/release">{hidden(cx, report=rid)}'
+                       f'<input class="sm" type="email" name="email" required maxlength="120" placeholder="patient or doctor e-mail">'
+                       f'<button class="btn sm primary" type="submit">Release</button></form>')
+            access = f'<div class="chips">{chips}</div>{release}'
+        else:
+            status = '<span class="pill warn">Awaiting pathologist signature</span>'
+            access = '<span class="muted">cannot be released until signed</span>'
+        rows += f'<tr><td><b>{rid}</b></td><td>{status}</td><td>{access}</td></tr>'
+    kind, text = STAFF_MSG.get(msg, ("", ""))
+    note = messages(**({"errors": [text]} if kind == "err" else {kind: text})) if kind else ""
+    body = f"""<div class="dhead"><div><div class="kicker">Diagnostic staff</div><h1>Report release desk</h1>
+<p>Signed in as {esc(cx.user["full_name"])}. {n_signed} signed, {n_wait} awaiting signature.</p></div></div>{note}
+<div class="dash"><div class="card"><h2>Reports</h2>
+<table class="t"><tr><th>Report</th><th>Status</th><th>Who can open it</th></tr>{rows}</table></div>
+<div><div class="card"><h3>Signing stays with the pathologist</h3><p>This portal never holds a signing key. The
+pathologist signs on the signing workstation with their own key and password; the PDF then appears here as
+<b>Signed</b>:</p><code>docker compose run --rm pdf-signer report-sign sign --signer PATH-01 --report R-0004</code>
+<p class="hint">Unsigned reports can never be released or downloaded.</p></div><br>
+<div class="card"><h3>Before you release</h3><ul class="steps"><li>Check the patient's identity at the front desk.</li>
+<li>Release to the patient's own account; the patient decides which doctor sees it.</li>
+<li>Every release and removal is recorded in the security log.</li></ul></div></div></div>"""
+    return cx.html("Release desk", body, active="account", side="/staff")
+
+
+@app.post("/staff/release")
+@app.post("/staff/revoke")
+async def staff_change(request: Request):
+    form = await request.form()
+    cx = Ctx(request)
+    if (g := guard(cx, "lab_staff")) is not None:
+        return g
+    if not cx.post_ok(form):
+        audit("csrf.rejected", path=request.url.path, user_id=cx.user["id"], ip=cx.ip)
+        return cx.html("Refused", '<div class="card narrow"><h2>Request refused</h2><p>The form expired or did not come '
+                                  'from this site.</p><a class="btn primary" href="/staff">Back</a></div>', status=403)
+    rid = str(form.get("report", ""))
+    if not ID_RE.match(rid):
+        return cx.redirect("/staff")
+    if request.url.path.endswith("/revoke"):
+        try:
+            uid = int(str(form.get("user_id", "")))
+        except ValueError:
+            return cx.redirect("/staff")
+        if store.ungrant(cx.db, rid, uid):
+            audit("staff.report.remove", user_id=cx.user["id"], report=rid, target_user_id=uid, ip=cx.ip)
+        return cx.redirect("/staff?msg=removed")
+    if not os.path.isfile(signed_path(rid)):
+        audit("staff.report.release.refused", user_id=cx.user["id"], report=rid, reason="unsigned", ip=cx.ip)
+        return cx.redirect("/staff?msg=unsigned")
+    target = store.user_by_email(cx.db, str(form.get("email", "")))
+    if target is None or target["role"] not in ("patient", "doctor") or target["disabled"]:
+        return cx.redirect("/staff?msg=noaccount")
+    if not store.grant(cx.db, rid, target["id"], f"staff:{cx.user['id']}"):
+        return cx.redirect("/staff?msg=already")
+    audit("staff.report.release", user_id=cx.user["id"], report=rid, target_user_id=target["id"],
+          target_role=target["role"], ip=cx.ip)
+    return cx.redirect("/staff?msg=released")
+
+
+# ---- branch portal (only on a branch PC: upload.dhrubotara.test, device certificate + password) ---------------------
+
+def device_cert_rows(request: Request) -> str:
+    rows = []
+    try:
+        from cryptography import x509
+        from urllib.parse import unquote
+        cert = x509.load_pem_x509_certificate(unquote(request.headers.get("x-client-cert", "")).encode())
+        cn = lambda name: ", ".join(a.value for a in name if a.oid.dotted_string == "2.5.4.3")  # noqa: E731
+        left = (cert.not_valid_after_utc - datetime.now(timezone.utc)).days
+        rows = [("Device", cn(cert.subject)), ("Issued by", cn(cert.issuer)), ("Serial", f"{cert.serial_number:X}"),
+                ("Valid until", cert.not_valid_after_utc.strftime("%d %b %Y") + f" ({left} days left)")]
+    except Exception as e:  # noqa: BLE001
+        rows = [("Device certificate", f"could not be read ({type(e).__name__})")]
+    return "".join(f"<tr><th>{esc(k)}</th><td>{esc(str(v))}</td></tr>" for k, v in rows)
+
+
+def branch_uploads(branch: str, limit: int = 15) -> tuple[list[dict], int, int]:
+    events = []
+    try:
+        with open(UPLOAD_LOG, encoding="utf-8") as f:
+            for line in f.readlines()[-3000:]:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("branch") == branch:
+                    events.append(e)
+    except OSError:
+        pass
+    acc = sum(e.get("event") == "upload.accepted" for e in events)
+    return events[-limit:][::-1], acc, len(events) - acc
+
+
+@app.get("/branch")
+def branch(request: Request):
+    cx = Ctx(request)
+    if not cx.branch_pc:
+        body = ('<div class="card narrow"><div class="kicker">Branch staff</div><h2>Use a branch PC</h2><p>The branch '
+                'portal opens only on a branch PC, at <code>https://upload.dhrubotara.test/branch</code>. The PC proves '
+                'itself with its own device certificate (mutual TLS) before anyone can sign in: a stolen password alone '
+                'is not enough.</p></div>')
+        if cx.user is not None:
+            audit("access.denied", user_id=cx.user["id"], role=cx.user["role"], path="/branch", ip=cx.ip,
+                  reason="not_on_branch_pc")
+        return cx.html("Branch portal", body, status=403)
+    if (g := guard(cx, "branch_staff")) is not None:
+        return g
+    br = cx.user["branch"]
+    events, acc, rej = branch_uploads(br)
+    rows = "".join(
+        f'<tr><td>{esc(str(e.get("ts", ""))[:19].replace("T", " "))}</td>'
+        f'<td>{"<span class=\"pill good\">accepted</span>" if e.get("event") == "upload.accepted" else "<span class=\"pill bad\">refused</span>"}</td>'
+        f'<td class="muted">{esc(str(e.get("upload_id") or e.get("reason") or ""))[:70]}</td></tr>' for e in events
+    ) or '<tr><td colspan="3" class="empty">No uploads from this branch yet.</td></tr>'
+    body = f"""<div class="dhead"><div><div class="kicker">Branch {esc(br)}</div><h1>Branch portal</h1>
+<p>Signed in as {esc(cx.user["full_name"])} on PC <b>{esc(cx.device_cn)}</b>: device certificate + your password.</p></div></div>
+<div class="dash"><div class="card"><h2>Sample uploads from this branch</h2>
+<p class="muted">{acc} accepted, {rej} refused (head office log). Uploads are sent by the branch PC's upload service over
+mutual TLS; a refused upload stays in the PC's queue and is retried.</p>
+<table class="t"><tr><th>Time (UTC)</th><th>Result</th><th>Upload ID / reason</th></tr>{rows}</table></div>
+<div><div class="card"><h3>This PC's device certificate</h3><table class="kv">{device_cert_rows(request)}</table>
+<p class="hint">If this PC is lost or stolen, call head office: its certificate is revoked and it can no longer connect.</p></div><br>
+<div class="card"><h3>Head office revocation list</h3><table class="kv">{crl_rows()}</table></div></div></div>"""
+    return cx.html("Branch portal", body, active="account", side="/branch")
+
+
+# ---- public project pages (Phase 9c) --------------------------------------------------------------------------
+
+@app.get("/static/soc.css")
+def soc_css():
+    return Response(soc.SOC_CSS, media_type="text/css", headers={"Cache-Control": "max-age=300"})
+
+
+@app.get("/about")
+def about(request: Request):
+    cx = Ctx(request)
+    return cx.html("About", site.about_body(), active="about", soc_css=True)
+
+
+@app.get("/branches")
+def branches(request: Request):
+    cx = Ctx(request)
+    return cx.html("Branches", site.branches_body(), active="branches")
+
+
+@app.get("/project")
+@app.get("/project/{slug}")
+def project(request: Request, slug: str = "outline"):
+    cx = Ctx(request)
+    r = site.project_page(slug)
+    if r is None:
+        return cx.html("Not found", '<div class="card narrow"><h2>Document not found</h2>'
+                                    '<a class="btn primary" href="/project">Project report</a></div>', status=404, active="project")
+    title, body = r
+    return cx.html(title, body, active="project")
+
+
+@app.get("/evidence")
+def evidence(request: Request):
+    cx = Ctx(request)
+    if soc.dash is None:
+        return cx.html("Evidence", f'<div class="card">{esc(soc.dash_error())}</div>', status=503, active="evidence")
+    side = "/evidence" if cx.user is not None and cx.user["role"] == "security_admin" else ""
+    return cx.html("Tests & evidence", site.evidence_body(), active="evidence", soc_css=True, side=side)
+
+
+@app.get("/evidence/{eid}")
+def evidence_item(eid: str, request: Request):
+    cx = Ctx(request)
+    body = soc.evidence_detail_html(eid) if soc.dash and re.fullmatch(r"E-\d{2,3}", eid) else None
+    if body is None:
+        return cx.html("Not found", '<div class="card narrow"><h2>No such evidence item</h2>'
+                                    '<a class="btn primary" href="/evidence">All evidence</a></div>', status=404, active="evidence")
+    return cx.html(f"Evidence {eid}", f'<p><a href="/evidence">← all evidence</a></p>{body}', active="evidence", soc_css=True)
+
+
+@app.get("/screenshots/{name}")
+def screenshot(name: str):
+    r = soc.screenshot(name) if soc.dash and re.fullmatch(r"[A-Za-z0-9._-]+\.(png|jpe?g)", name) else None
+    if r is None:
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    return Response(r[0], media_type=r[1], headers={"Cache-Control": "max-age=300"})
+
+
+# ---- security administration: the command center, read-only (Phase 9c) -------------------------------------------
+
+def admin_view(request: Request, key: str):
+    cx = Ctx(request)
+    if (g := guard(cx, "security_admin")) is not None:
+        return g
+    title, lead, html_ = soc.admin_section(key)
+    audit("admin.view", user_id=cx.user["id"], section=key or "overview", ip=cx.ip)
+    body = (f'<div class="dhead"><div><div class="kicker">Security administration · read-only</div><h1>{esc(title)}</h1>'
+            f'<p>{esc(lead)}</p></div></div>{html_}')
+    return cx.html(title, body, active="account", side=soc.SECTIONS[key][0], soc_css=True)
+
+
+@app.get("/admin")
+def admin_overview(request: Request):
+    return admin_view(request, "")
+
+
+@app.get("/admin/{section}")
+def admin_section(section: str, request: Request):
+    if section == "portal":
+        return admin_portal(request)
+    if section not in soc.SECTIONS or not section:
         cx = Ctx(request)
-        if (g := guard(cx, role)) is not None:
+        if (g := guard(cx, "security_admin")) is not None:
             return g
-        body = (f'<div class="dhead"><div><div class="kicker">{esc(ROLES[role][0])}</div><h1>{title}</h1>'
-                f'<p>Signed in as {esc(cx.user["full_name"])}.</p></div></div><div class="card narrow">'
-                f'<h2>Coming in Phase {phase}</h2><p>{esc(what)}</p><p class="hint">Your role was checked by the server; '
-                f'other roles cannot open this page.</p></div>')
-        return cx.html(title, body, active="account")
-    return handler
+        return cx.html("Not found", '<div class="card narrow"><h2>No such section</h2></div>', status=404, side="/admin")
+    return admin_view(request, section)
 
 
-for _p in STAFF_PAGES:
-    app.add_api_route(_p, staff_page(_p), methods=["GET"])
+def admin_portal(request: Request):
+    cx = Ctx(request)
+    if (g := guard(cx, "security_admin")) is not None:
+        return g
+    audit("admin.view", user_id=cx.user["id"], section="portal", ip=cx.ip)
+    ok, n, head = store.verify_audit()
+    t = store.now()
+    users = cx.db.execute("SELECT * FROM users ORDER BY role, id").fetchall()
+    counts = {r: sum(1 for u in users if u["role"] == r) for r in ROLES}
+    events = []
+    try:
+        with open(store.AUDIT, encoding="utf-8") as f:
+            events = [json.loads(x) for x in f.readlines()[-400:] if x.strip()]
+    except (OSError, ValueError):
+        pass
+    day = [e for e in events if e.get("ts", "") >= store.iso(t - 86400)]
+    k = lambda ev: sum(1 for e in day if e.get("event") == ev)  # noqa: E731
+    kpis = [("Accounts", str(len(users)), " · ".join(f"{v} {ROLES[r][0].lower()}" for r, v in counts.items() if v), "info"),
+            ("Sign-ins (24 h)", str(k("auth.login.ok")), f'{k("auth.login.fail")} failed · {k("auth.lockout")} lockouts',
+             "warn" if k("auth.lockout") else "ok"),
+            ("Refused (24 h)", str(k("access.denied") + k("report.denied") + k("auth.login.refused") + k("csrf.rejected")),
+             "wrong role, not-yours reports, wrong device, forged forms", "info"),
+            ("Audit log chain", "INTACT" if ok else "BROKEN", f"{n} entries" if ok else head, "ok" if ok else "bad")]
+    kp = '<div class="kpis">' + "".join(f'<div class="kpi {s}"><div class="kl">{esc(a)}</div><div class="kv2">{esc(b)}</div>'
+                                        f'<div class="kn">{esc(c)}</div></div>' for a, b, c, s in kpis) + "</div>"
+    urows = "".join(
+        f'<tr><td>{u["id"]}</td><td>{esc(u["full_name"])}</td><td>{esc(u["email"])}</td><td>{esc(ROLES[u["role"]][0])}'
+        f'{" · " + esc(u["branch"]) if u["branch"] else ""}</td><td>{"disabled" if u["disabled"] else ("locked" if u["locked_until"] > t else "active")}</td>'
+        f'<td>{when(u["last_login_at"])}</td><td>{esc(u["created_by"])}</td></tr>' for u in users)
+    sev = {"auth.login.fail": "warn", "auth.lockout": "bad", "access.denied": "warn", "report.denied": "warn",
+           "auth.login.refused": "bad", "csrf.rejected": "bad", "auth.session.device_mismatch": "bad", "auth.login.throttled": "bad"}
+    erows = "".join(
+        f'<tr><td>{e.get("seq")}</td><td>{esc(str(e.get("ts", "")).replace("T", " ")[:19])}</td>'
+        f'<td><span class="b {sev.get(e.get("event"), "info")}">{esc(str(e.get("event")))}</span></td>'
+        f'<td>{esc(str(e.get("user_id", "")))}</td>'
+        f'<td class="muted">{esc(", ".join(f"{a}={b}" for a, b in e.items() if a not in ("seq", "ts", "event", "user_id", "prev", "hash")))[:140]}</td></tr>'
+        for e in events[-60:][::-1])
+    body = (f'<div class="dhead"><div><div class="kicker">Security administration · read-only</div><h1>Accounts & audit log</h1>'
+            f'<p>Portal accounts and the hash-chained security audit log (sign-ins, refusals, downloads, releases).</p></div></div>'
+            f'<div class="soc"><div class="grid">{kp}'
+            f'<div class="panel wide"><div class="ph"><h2>Security events (newest first)</h2><span class="sub">chain '
+            f'{"verified" if ok else "BROKEN: " + esc(head)} · head {esc(head[:16]) if ok else ""}</span></div><div class="tw"><table>'
+            f'<tr><th>#</th><th>Time (UTC)</th><th>Event</th><th>User</th><th>Details</th></tr>{erows}</table></div></div>'
+            f'<div class="panel wide"><div class="ph"><h2>Accounts</h2><span class="sub">changes only through the admin CLI '
+            f'(two people: the operator and this log)</span></div><div class="tw"><table><tr><th>ID</th><th>Name</th><th>E-mail</th>'
+            f'<th>Role</th><th>State</th><th>Last sign-in</th><th>Created by</th></tr>{urows}</table></div></div></div></div>')
+    return cx.html("Accounts & audit log", body, active="account", side="/admin/portal", soc_css=True)

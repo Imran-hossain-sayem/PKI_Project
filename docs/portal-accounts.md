@@ -22,10 +22,10 @@ patient now sees **only the reports released to their own account**. The PKI sta
 | Role | How the account is made | Sees (9a) |
 |---|---|---|
 | Patient | self-registration at `/register` | own released reports, verify, own account details, previous sign-in |
-| Doctor | administrator, CLI | `/doctor` (tools in 9b) |
-| Diagnostic staff | administrator, CLI | `/staff` (tools in 9b) |
-| Branch staff | administrator, CLI | `/branch` (tools in 9b) |
-| Security administrator | administrator, CLI | `/admin` (read-only security view in 9c) |
+| Doctor | administrator, CLI | `/doctor`: reports shared with them (by the patient or the lab), download, verify (9b) |
+| Diagnostic staff | administrator, CLI | `/staff`: release desk: signed vs awaiting signature, release to patient/doctor, remove access; no download, no signing (9b) |
+| Branch staff | administrator, CLI with `--branch BR-nn` | `/branch` only on a branch PC (`upload.dhrubotara.test`): device certificate + password, own branch's uploads, PC certificate, CRL (9b) |
+| Security administrator | administrator, CLI | `/admin` command center (read-only, every view audited): overview, PKI & CA, secure communication, signatures, monitoring, accounts & audit log; cannot read reports or act as staff (9c) |
 
 Self-registration can only create **patients**: the role is fixed on the server (TC-28 P-04b sends
 `role=security_admin` and is ignored). Every page checks the role on the server; a wrong role gets HTTP 403 and an

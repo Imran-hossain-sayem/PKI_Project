@@ -13,7 +13,7 @@ Label every screenshot and log extract **E-01, E-02, …** (course spec §6) and
 
 | Evidence ID | Test ID | Date captured | Captured by | File | Description |
 |---|---|---|---|---|---|
-| E-01 | TC-24 | 2026-12-05 | script run (Claude Code) during the team's session; student steps per build log | `evidence/raw/TC-24-isolation-20261205T125127Z.log` | Lab isolation ISO-01..11 incl. ISO-02b/c (doctor browser), ISO-02d (dashboard), ISO-02e (lab-probe), ISO-02f (OCSP responder): 55 pass, 0 fail |
+| E-01 | TC-24 | 2026-12-05 | script run (Claude Code) during the team's session; student steps per build log | `evidence/raw/TC-24-isolation-20261205T145354Z.log` | Lab isolation ISO-01..11 incl. ISO-02b/c (doctor browser), ISO-02d (dashboard), ISO-02e (lab-probe), ISO-02f (OCSP responder), ISO-02g (portal mounts): 58 pass, 0 fail |
 | E-02 | TC-23 | 2026-12-04 | script run (Claude Code) during the team's session; student steps per build log | `evidence/raw/TC-23-root-offline-20261204T182224Z.log` | Root CA offline, no network: 7/7 |
 | E-03 | TC-25 | 2026-12-04 | script run (Claude Code) during the team's session; student steps per build log | `evidence/raw/TC-25-ca-hierarchy-20261204T182238Z.log` | CA hierarchy published, chain and pinned root: 6/6 |
 | E-04 | TC-26 | 2026-12-05 | script run (Claude Code) during the team's session; student steps per build log | `evidence/raw/PRF-profiles-dryrun-20261205T081447Z.log` | Certificate profiles and policy checker (throwaway CA): 30/30 |
@@ -44,10 +44,12 @@ Label every screenshot and log extract **E-01, E-02, …** (course spec §6) and
 | E-29 | TC-X4b (check) | 2026-12-05 | script run (Claude Code) after a student signed BR-77 with raw `openssl ca` | `evidence/raw/X4-live-check-20261205T111002Z.log` | Live rogue issuance detected by the independent auditor: 4/4 |
 | E-30 | TC-X3 | 2026-12-05 | script run (Claude Code) | `evidence/raw/X3-pq-20261205T115527Z.log` | Post-quantum readiness: live hybrid key exchange, costs, inventory; throwaway ML-DSA / SLH-DSA rehearsal: 16/16 |
 | E-31 | TC-X6 | 2026-12-05 | script run (Claude Code); OCSP-01 approved and issued by students | `evidence/raw/X6-ocsp-20261205T124510Z.log` | OCSP responder correctness and stapling under 4 conditions (normal, responder down warm / after reload, recovery): 13/13 |
-| E-32 | TC-28 | 2026-12-05 | script run (Claude Code) | `evidence/raw/TC-28-portal-20261205T140620Z.log` | Portal accounts and role-based access (Phase 9a): registration, sign-in, roles, CSRF, sessions, own-report access with in-portal signature check, lockout, password storage, hash-chained audit log: 29/29 |
+| E-32 | TC-28 | 2026-12-05 | script run (Claude Code) | `evidence/raw/TC-28-portal-20261205T150116Z.log` | Portal accounts and role-based access (Phase 9a): registration, sign-in, roles, CSRF, sessions, own-report access with in-portal signature check, lockout, password storage, hash-chained audit log: 29/29 |
+| E-33 | TC-29 | 2026-12-05 | script run (Claude Code) | `evidence/raw/TC-29-roles-20261205T150145Z.log` | Doctor, diagnostic staff and branch portals (Phase 9b): release desk, patient sharing, in-portal verification incl. compromised signer flagged, branch sign-in with device certificate + password: 24/24 |
+| E-34 | TC-30 | 2026-12-05 | script run (Claude Code) | `evidence/raw/TC-30-site-20261205T150053Z.log` | One website (Phase 9c): public project pages, status bar without threat level, live project report, evidence, admin-only read-only command center with the same numbers as the dashboard, audited views: 15/15 |
 
-**Status of this index (2026-12-05):** E-01…E-32 point to the final passing run of each test. Logs from failed or
+**Status of this index (2026-12-05):** E-01…E-34 point to the final passing run of each test. Logs from failed or
 invalid runs are kept in `evidence/raw/` and explained in `docs/build-log.md`; they are not evidence of
 a pass. The raw logs are still git-ignored: before submission a student reviews each one (synthetic data only, no
 key material) and copies it to `evidence/` under its E-ID. Screenshots and the video segments get the next IDs
-(E-33…).
+(E-35…).

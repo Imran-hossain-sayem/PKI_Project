@@ -6,6 +6,7 @@
 #   ISO-01  core services running; offline root CA NOT running
 #   ISO-02  no container publishes a host port
 #   ISO-02f OCSP responder (X6): head-office only, own delegated key only, reachable from the WAN only via nginx
+#   ISO-02g portal-app (Phase 9c): no key or CA-state volume, only its own data writable
 #   ISO-03  no lab container has a default route (no egress path)
 #   ISO-04  root CA container has only the loopback interface
 #   ISO-05  branch/tester resolve the .test names and reach nginx
@@ -106,6 +107,14 @@ if docker compose ps --status running --format '{{.Service}}' | grep -qx ocsp-re
   code="$(ex tester curl -s -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 4 http://ocsp.dhrubotara.test:8081/ 2>/dev/null)"
   [ "$code" = "000" ] && pass "ISO-02f nginx's loopback OCSP fetch proxy (127.0.0.1:8081) is not reachable from the WAN" || fail "ISO-02f tester reached nginx :8081 (HTTP $code)"
 fi
+
+# ISO-02g (Phase 9c, D-38): the WAN-facing portal mounts no key or CA-state volume; it writes only its own data
+mounts="$(docker inspect -f '{{range .Mounts}}{{if .Name}}{{.Name}}{{else}}{{.Destination}}{{end}}:{{.RW}} {{end}}' "$(docker compose ps -q portal-app)" 2>/dev/null)"
+writable="$(tr ' ' '\n' <<<"$mounts" | grep ':true$' | grep -vE 'portal-data|app-logs' || true)"
+if grep -Eq 'issuing-ca-state|root-ca-state|nginx-tls|pdf-signing-keys|tsa-state|approver-|branch-0|ocsp-state' <<<"$mounts"; then
+  fail "ISO-02g portal-app mounts a key or CA-state volume: $mounts"
+elif [ -n "$writable" ]; then fail "ISO-02g portal-app has a writable mount besides portal-data and app-logs: $writable"
+else pass "ISO-02g portal-app: no key or CA-state volume; command-center data read-only; writes only portal-data and app-logs"; fi
 
 # ISO-03 -------------------------------------------------------------
 for s in $CORE; do

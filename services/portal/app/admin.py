@@ -38,6 +38,7 @@ def main(argv=None) -> int:
     p.add_argument("--email", required=True)
     p.add_argument("--name", required=True)
     p.add_argument("--phone", default="")
+    p.add_argument("--branch", default="", help="branch code for branch_staff, e.g. BR-01 (must match the PC's device certificate)")
     p.add_argument("--password-stdin", action="store_true")
     for name in ("grant-report", "revoke-report"):
         q = sp.add_parser(name)
@@ -63,17 +64,20 @@ def main(argv=None) -> int:
                 sys.exit("ERROR: the two passwords differ; nothing created")
         if (problem := sec.password_problem(pw, email)):
             sys.exit(f"ERROR: {problem}")
-        uid = store.create_user(c, email, a.name.strip(), a.phone.strip(), a.role, sec.hash_password(pw), "cli")
+        branch = a.branch.strip().upper() or None
+        if (a.role == "branch_staff") != bool(branch) or (branch and not __import__("re").match(r"^BR-[0-9]{2}$", branch)):
+            sys.exit("ERROR: --branch BR-nn is required for branch_staff, and only for branch_staff")
+        uid = store.create_user(c, email, a.name.strip(), a.phone.strip(), a.role, sec.hash_password(pw), "cli", branch)
         if uid is None:
             sys.exit(f"ERROR: an account with e-mail {email} already exists")
-        audit("admin.user.create", actor="cli", user_id=uid, role=a.role)
+        audit("admin.user.create", actor="cli", user_id=uid, role=a.role, **({"branch": branch} if branch else {}))
         print(f"created account {uid}: {email} ({ROLES[a.role][0]})")
     elif a.cmd in ("grant-report", "revoke-report"):
         if not ID_OK.match(a.report):
             sys.exit("ERROR: report numbers look like R-0001")
         u = need_user(c, a.email)
-        if u["role"] != "patient":
-            sys.exit("ERROR: reports are released to patient accounts (doctor access arrives in Phase 9b)")
+        if u["role"] not in ("patient", "doctor"):
+            sys.exit("ERROR: reports are released only to patient or doctor accounts")
         if a.cmd == "grant-report":
             if not os.path.isfile(f"{os.environ.get('REPORTS_DIR', '/reports')}/signed/{a.report}.pdf"):
                 sys.exit(f"ERROR: {a.report} is not signed yet; only signed reports can be released")
@@ -88,7 +92,7 @@ def main(argv=None) -> int:
         t = store.now()
         for u in c.execute("SELECT * FROM users ORDER BY id"):
             state = "disabled" if u["disabled"] else ("locked" if u["locked_until"] > t else "active")
-            print(f"{u['id']:>4}  {u['email']:<40} {u['role']:<15} {state:<8} created by {u['created_by']}")
+            print(f"{u['id']:>4}  {u['email']:<40} {u['role']:<15} {(u['branch'] or ''):<6} {state:<8} created by {u['created_by']}")
     elif a.cmd in ("unlock", "disable", "enable"):
         u = need_user(c, a.email)
         sql = {"unlock": "UPDATE users SET failed=0, locked_until=0 WHERE id=?",

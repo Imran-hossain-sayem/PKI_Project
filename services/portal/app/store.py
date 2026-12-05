@@ -70,10 +70,19 @@ def init() -> None:
         try:
             c.executescript(SCHEMA)
             c.execute("PRAGMA journal_mode=WAL")
+            _migrate(c)
             if not c.execute("SELECT 1 FROM meta WHERE k='csrf_key'").fetchone():
                 c.execute("INSERT INTO meta VALUES('csrf_key', ?)", (secrets.token_hex(32),))
         finally:
             c.close()
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    """Phase 9b columns: users.branch (branch staff: BR-nn), sessions.bound (device certificate serial)."""
+    if "branch" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
+        c.execute("ALTER TABLE users ADD COLUMN branch TEXT")
+    if "bound" not in {r[1] for r in c.execute("PRAGMA table_info(sessions)")}:
+        c.execute("ALTER TABLE sessions ADD COLUMN bound TEXT")
 
 
 def meta(c: sqlite3.Connection, k: str) -> str:
@@ -151,13 +160,13 @@ def user_by_id(c: sqlite3.Connection, uid: int):
 
 
 def create_user(c: sqlite3.Connection, email: str, full_name: str, phone: str, role: str, pw_hash: str,
-                created_by: str) -> int | None:
+                created_by: str, branch: str | None = None) -> int | None:
     """Returns the new id, or None if the email is already registered."""
     assert role in ROLES
     try:
-        cur = c.execute("INSERT INTO users(email, full_name, phone, role, pw_hash, created_at, created_by) "
-                        "VALUES(?,?,?,?,?,?,?)", (email.strip().lower(), full_name, phone or None, role, pw_hash,
-                                                  now(), created_by))
+        cur = c.execute("INSERT INTO users(email, full_name, phone, role, pw_hash, created_at, created_by, branch) "
+                        "VALUES(?,?,?,?,?,?,?,?)", (email.strip().lower(), full_name, phone or None, role, pw_hash,
+                                                    now(), created_by, branch))
         return cur.lastrowid
     except sqlite3.IntegrityError:
         return None
@@ -175,3 +184,17 @@ def has_access(c: sqlite3.Connection, uid: int, rid: str) -> bool:
 def grant(c: sqlite3.Connection, rid: str, uid: int, by: str) -> bool:
     cur = c.execute("INSERT OR IGNORE INTO report_access VALUES(?,?,?,?)", (rid, uid, by, now()))
     return cur.rowcount == 1
+
+
+def holders(c: sqlite3.Connection, rid: str) -> list:
+    """Every account that can open a report (patients it was released to, doctors it was shared with)."""
+    return c.execute("SELECT u.id, u.full_name, u.email, u.role, a.granted_by, a.granted_at FROM report_access a "
+                     "JOIN users u ON u.id = a.user_id WHERE a.report_id=? ORDER BY u.role DESC, u.full_name", (rid,)).fetchall()
+
+
+def ungrant(c: sqlite3.Connection, rid: str, uid: int) -> bool:
+    return c.execute("DELETE FROM report_access WHERE report_id=? AND user_id=?", (rid, uid)).rowcount == 1
+
+
+def doctors(c: sqlite3.Connection) -> list:
+    return c.execute("SELECT id, full_name FROM users WHERE role='doctor' AND disabled=0 ORDER BY full_name").fetchall()

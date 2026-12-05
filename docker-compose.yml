@@ -155,6 +155,17 @@ services:
       - app-logs:/var/log/dhrubotara
       - reports:/reports:ro              # signed reports for download (Phase 6)
       - portal-data:/data                # Phase 9a: accounts database (scrypt hashes, sessions, report access)
+      # Phase 9c (D-38): command center + project pages inside the portal: the SAME module and data as lab-dashboard,
+      # all read-only and all public or synthetic (no CA state, no key volume; ISO-02g checks this)
+      - ./services/lab-dashboard/dashboard.py:/srv/soc/dashboard.py:ro
+      - dashboard-data:/data/ca:ro       # public CA status export (index, events, alerts, expiry report)
+      - audit-state:/data/audit:ro       # X4 issuance-auditor log and alerts
+      - probe-state:/data/probe:ro       # lab-probe TLS handshake results
+      - pki-public:/data/pki-public:ro   # CA certificates and CRLs
+      - approvals:/data/approvals:ro     # approval requests + approver PUBLIC keys
+      - reports:/data/reports:ro         # signed report names
+      - ./evidence:/data/evidence:ro     # test logs, evidence index, screenshots
+      - ./docs:/data/docs:ro             # project report documents
       - pki-public:/srv/pki-public:ro    # root/issuing certs + CRLs for the /verify page
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/healthz"]

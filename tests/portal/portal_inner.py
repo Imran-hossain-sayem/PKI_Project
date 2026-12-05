@@ -225,7 +225,8 @@ def stage3() -> None:
     say(st == 303 and h.get("location") == "/doctor" and st2 == 200 and b"Doctor portal" in body,
         f"P-15a a doctor account (created by an administrator, not by sign-up) lands on the doctor portal (-> {h.get('location')})")
     c1, c2 = d.get("/patient")[0], d.get("/reports/R-0001.pdf")[0]
-    say(c1 == 403 and c2 == 403, f"P-15b the doctor cannot use the patient pages or download through them (HTTP {c1}, {c2})")
+    say(c1 == 403 and c2 == 404, f"P-15b the doctor cannot open the patient pages (HTTP {c1}) or a report nobody shared "
+                                 f"with them (HTTP {c2})")
 
 
 if __name__ == "__main__":
