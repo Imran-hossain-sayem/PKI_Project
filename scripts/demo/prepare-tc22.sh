@@ -4,7 +4,8 @@
 #
 #   bash scripts/demo/prepare-tc22.sh
 #
-#   * the GENUINE signed R-0001, downloaded from the portal over HTTPS by the tester container
+#   * the GENUINE signed R-0001, copied from the reports volume (since Phase 9a the portal releases a report only to
+#     the signed-in patient it belongs to; the patient download path itself is tested in TC-28)
 #   * an EDITED copy of it (Haemoglobin 13.5 -> 15.5, changed after signing)
 # They are saved as Report-A.pdf and Report-B.pdf in a RANDOM order, so the tester cannot guess from
 # the name. The answer key is written only to lab-state/tc22-answer-key.txt (git-ignored): show it to
@@ -15,10 +16,10 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../.."
 mkdir -p lab-state
 
-echo "==> downloading the genuine R-0001 from the portal and making an edited copy (tester container)"
-docker compose exec -T tester sh -c '
+echo "==> copying the genuine signed R-0001 and making an edited copy (tester container)"
+docker compose exec -T portal-app cat /reports/signed/R-0001.pdf | docker compose exec -T tester sh -c '
   set -e; d=/tmp/tc22; rm -rf $d; mkdir -p $d
-  curl -sf --cacert /tester/trust/root-ca.pem -o $d/genuine.pdf https://portal.dhrubotara.test/reports/R-0001.pdf
+  cat > $d/genuine.pdf; head -c 5 $d/genuine.pdf | grep -q "%PDF-" || { echo "ERROR: R-0001 is not a PDF" >&2; exit 1; }
   sed "s/Haemoglobin: 13.5/Haemoglobin: 15.5/" $d/genuine.pdf > $d/edited.pdf
   cmp -s $d/genuine.pdf $d/edited.pdf && { echo "ERROR: edit did not change the file" >&2; exit 1; }
   tar -C $d -cf - genuine.pdf edited.pdf; rm -rf $d' > lab-state/tc22.tar

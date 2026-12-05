@@ -54,7 +54,7 @@
 | R9 | Key lifecycle for every key type | Key table complete; compromise covers revoke, reissue, notify; no private key in repo, chat or AI tool | `docs/key-management.md`, `.gitignore`, `scripts/secret-scan.sh` | TC-20, TC-23, TC-27 | 2, 8 | DRAFTED: key table + compromise playbook (revoke, reissue, notify per key, `key-management.md` §3); TC-20 pass; CA-key backup decision open (team) |
 | R10 | Compare with ≥5 standards or guides | ≥3 gaps or conflicts resolved (A5) | `docs/standards-gap-analysis.md` | — | 8 | DRAFTED 2026-12-05: `standards-gap-analysis.md`, 9 standards, 7 gaps (G-1…G-7); clause checklist for students |
 | R11 | ≥3 trade-offs | Each has options, choice, reason, remaining risk, linked test (A4) | `docs/design-decisions.md` | Linked per decision (e.g. TC-09, TC-11, TC-21) | 0 (proposals), 8 | DRAFTED 2026-12-05: A4 records D-04, D-05, D-06, D-14 (+ D-16…D-28) with linked passed tests |
-| R12 | Tests and 5–8 min recorded demo | ≥13 tests across all categories, with results and evidence (A7) | `docs/test-plan.md`, `tests/**`, `scripts/run-tests.sh`, `docs/demo-script.md`, `evidence/` | All TC | 3–7 | TESTS RUN: all TC pass except TC-22 (PENDING tester); evidence index E-01…E-30; `docs/demo-script.md` written; video not recorded |
+| R12 | Tests and 5–8 min recorded demo | ≥13 tests across all categories, with results and evidence (A7) | `docs/test-plan.md`, `tests/**`, `scripts/run-tests.sh`, `docs/demo-script.md`, `evidence/` | All TC | 3–7 | TESTS RUN: all TC pass except TC-22 (PENDING tester); evidence index E-01…E-32; `docs/demo-script.md` written; video not recorded |
 | R13 | AI-driven threat: analyze, mitigate, test, look ahead | Attack tree, mitigation, ≥1 test | `docs/threat-model.md` §AI, `docs/approvals.md`, `pki/scripts/request-approval.sh`, `approvals-lib.sh`, `register-approver.sh`, `pki/approver/approver.sh`, `tests/ai-social-engineering/` | TC-05, TC-15 | 7 | TESTED 2026-12-05: live TC-05 and TC-15 (RP-1..3) PASS (E-19…E-26); threat model §5 written |
 | R14 | Legal analysis plus testing authorization | All questions answered with named laws and duties; testing authorization included | `docs/legal-analysis-research.md`, `docs/testing-authorization.md` | — | 8 (students verify sources) | RESEARCH DRAFT 2026-12-05 (D-30): `legal-analysis-research.md` with sources, `testing-authorization.md`; **students must verify every law and sign the authorisation** |
 | R15 | Ethical analysis | One dilemma, code clauses, named framework, decision | `docs/ethical-analysis.md` | — | 8 | DRAFTED 2026-12-05 (D-29): Eid key compromise, ACM clauses, Markkula six lenses, decision + design changes; team to agree |
@@ -72,6 +72,14 @@
 | X4 | Append-only issuance log + out-of-policy alert | Out-of-policy cert triggers an alert in the demo | Hash-chained JSONL log; policy checker run after every issuance | R13 (shares the approval workflow) | **BUILT 2026-12-05 (D-32).** `issuance-auditor` container, `pki/auditor/auditor.sh`; TC-X4a PASS 15/15, TC-X4b live rogue insider PASS 4/4 (E-27..E-29) |
 | X5 | Short-lived SSH certificates for admins | Certificate login works; expired cert rejected | `ssh-keygen -s` user CA; sshd container with `TrustedUserCAKeys` | R9 | NOT SELECTED |
 | X6 | OCSP stapling + measurements under link loss | Results for ≥2 network conditions linked to the R7 decision | `openssl ocsp` responder; nginx `ssl_stapling`; `tc netem` or network disconnect | R7, D-05 | **BUILT 2026-12-05 (D-35).** `docs/ocsp-stapling.md`; delegated responder OCSP-01, nginx stapling; 4 conditions measured (normal, responder down with/without cache, recovery); TC-X6 PASS 13/13 (E-31); ISO-02f |
+
+## 2b. Phase 9: one application with accounts and role-based portals (team request 2026-12-05; D-36)
+
+| Part | Scope | Linked | Status |
+|---|---|---|---|
+| 9a | Accounts (patients self-register; staff by admin CLI), sign-in, sessions, CSRF, lockout, role checks; patient dashboard with own signed reports and in-portal signature/revocation check; hash-chained portal audit log | R8, R12, T-24…T-27 | **BUILT 2026-12-05.** `docs/portal-accounts.md`; TC-28 PASS 29/29 (E-32) |
+| 9b | Doctor portal, diagnostic staff portal (release reports; signing stays with the pathologist), branch sign-in on top of mTLS | R6, R8 | PLANNED (after approval) |
+| 9c | Read-only security administration view; threat model, test plan and demo script refresh; full regression | R3, R12 | PLANNED |
 
 ## 3. Planned test set (A7 detail lives in `test-plan.md`; this table is the index)
 

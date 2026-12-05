@@ -44,9 +44,10 @@ Label every screenshot and log extract **E-01, E-02, …** (course spec §6) and
 | E-29 | TC-X4b (check) | 2026-12-05 | script run (Claude Code) after a student signed BR-77 with raw `openssl ca` | `evidence/raw/X4-live-check-20261205T111002Z.log` | Live rogue issuance detected by the independent auditor: 4/4 |
 | E-30 | TC-X3 | 2026-12-05 | script run (Claude Code) | `evidence/raw/X3-pq-20261205T115527Z.log` | Post-quantum readiness: live hybrid key exchange, costs, inventory; throwaway ML-DSA / SLH-DSA rehearsal: 16/16 |
 | E-31 | TC-X6 | 2026-12-05 | script run (Claude Code); OCSP-01 approved and issued by students | `evidence/raw/X6-ocsp-20261205T124510Z.log` | OCSP responder correctness and stapling under 4 conditions (normal, responder down warm / after reload, recovery): 13/13 |
+| E-32 | TC-28 | 2026-12-05 | script run (Claude Code) | `evidence/raw/TC-28-portal-20261205T140620Z.log` | Portal accounts and role-based access (Phase 9a): registration, sign-in, roles, CSRF, sessions, own-report access with in-portal signature check, lockout, password storage, hash-chained audit log: 29/29 |
 
-**Status of this index (2026-12-05):** E-01…E-31 point to the final passing run of each test. Logs from failed or
+**Status of this index (2026-12-05):** E-01…E-32 point to the final passing run of each test. Logs from failed or
 invalid runs are kept in `evidence/raw/` and explained in `docs/build-log.md`; they are not evidence of
 a pass. The raw logs are still git-ignored: before submission a student reviews each one (synthetic data only, no
 key material) and copies it to `evidence/` under its E-ID. Screenshots and the video segments get the next IDs
-(E-32…).
+(E-33…).

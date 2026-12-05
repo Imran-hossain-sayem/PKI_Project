@@ -41,6 +41,7 @@ Diagrams: [scenario-architecture.md](architecture/scenario-architecture.md) (rea
 | A-19 | Security logs (nginx access/error, CRL reloads, CA events, `alerts.jsonl`) | Record | Log server · *container logs and CA volume* | IT officers | M / H / M | Append-only files, no keys or passphrases (TC-20); kept as evidence (course spec §6) |
 | A-20 | Patient portal, doctor portal and verify page (service availability) | Service | Reverse proxy + apps · *`portal/doctor/upload.dhrubotara.test` behind nginx* | IT-OFFICER-2 | L / H / **H** | TLS 1.3 / 1.2-strong, HSTS (TC-01..03, TC-09, TC-10, TC-17, TC-18); expiry warnings prevent a repeat of the 2025 outage (TC-12) |
 | A-21 | Certificate policy, profiles and CA scripts | Configuration | Version control · *Git repo (`pki/`, `docs/`)* | LAB-MANAGER | L / H / M | Reviewed changes only; `policy-check.sh` enforces names and profiles before signing (TC-26) |
+| A-22 | Portal accounts (patients and staff: names, e-mail, phone, password hashes, sessions, report access) and the portal security audit log (Phase 9a) | Data | Portal database · *volume `portal-data`, mounted only in `portal-app`; `/var/log/dhrubotara/portal-audit.jsonl`* | IT-OFFICER-2 | H / H / M | scrypt password hashes, session tokens stored only as hashes, file mode 0600, no national ID collected; hash-chained audit log (TC-28) |
 
 **Count:** 21 assets (course minimum 15), including 8 keys and secrets, 6 certificate / trust / revocation assets.
 

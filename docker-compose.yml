@@ -86,6 +86,7 @@ volumes:
   approver-mgr-key:   # Phase 7: LAB-MANAGER's key. Mounted ONLY in approver-mgr
   dashboard-data:     # PUBLIC CA status copied every minute by issuing-ca (export-dashboard.sh); read by lab-dashboard
   audit-state:        # X4: issuance auditor's append-only, hash-chained log and alerts. Mounted rw ONLY in issuance-auditor
+  portal-data:        # Phase 9a (D-36): portal accounts database. Mounted ONLY in portal-app
   ocsp-state:         # X6: OCSP responder's delegated key (0600) + certificate + event log. Mounted ONLY in ocsp-responder
   probe-state:        # lab-probe's health.json (TLS handshake results, public). Mounted rw ONLY in lab-probe
 
@@ -153,6 +154,7 @@ services:
     volumes:
       - app-logs:/var/log/dhrubotara
       - reports:/reports:ro              # signed reports for download (Phase 6)
+      - portal-data:/data                # Phase 9a: accounts database (scrypt hashes, sessions, report access)
       - pki-public:/srv/pki-public:ro    # root/issuing certs + CRLs for the /verify page
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/healthz"]

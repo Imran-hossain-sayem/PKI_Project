@@ -46,8 +46,9 @@ verify() {
     pass "$label: $v / $r / \"$(jf "$out" headline)\"$( [ -n "$(jf "$out" signer_note)" ] && echo " note: $(jf "$out" signer_note)")"
   else fail "$label: got '$v' / '$r'  $(head -c 400 <<<"$out")"; fi
 }
-download() {  # download <report id>
-  on tester "mkdir -p $D && chmod 777 $D && curl -s -f -o $D/$1.pdf --cacert $TT https://portal.dhrubotara.test/reports/$1.pdf && echo ok" | grep -qx ok
+download() {  # download <report id>: copy the signed PDF into the tester (since Phase 9a only the signed-in patient
+              # it belongs to can download it from the portal; that path is tested in TC-28)
+  docker compose exec -T portal-app cat "/reports/signed/$1.pdf"   | docker compose exec -T tester sh -c "mkdir -p $D && chmod 777 $D && cat > $D/$1.pdf && head -c 5 $D/$1.pdf | grep -q '%PDF-' && echo ok"   | tr -d '' | grep -qx ok
 }
 
 echo "PDF report tests  stage=$stage  run=$TS (UTC)"
